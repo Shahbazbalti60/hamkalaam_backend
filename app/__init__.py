@@ -45,6 +45,8 @@ def create_app():
     app.register_blueprint(audio_bp)
     from app.routes.account import account_bp
     app.register_blueprint(account_bp)
+    from app.routes.live_test import live_test_bp   # Live Accuracy Test (admin, TEST ONLY clips)
+    app.register_blueprint(live_test_bp)
     # Create all tables
     with app.app_context():
         db.create_all()

@@ -336,20 +336,17 @@ def model_status():
         except Exception:
             parameters = None
 
-    # Facial-expression model (SRDS FR-21): present only after the face patch
+    # Facial-expression model (SRDS FR-21): pretrained FER+ CNN
     face = None
     try:
-        from app.routes.recognition import _face_classifier as fc
-        face_results = None
-        rp = os.path.join(fc._model_dir, "face_results.json")
-        if os.path.isfile(rp) and os.path.getsize(rp) < 100_000:
-            with open(rp, "r", encoding="utf-8") as f:
-                face_results = json.load(f)
+        from app.routes.recognition import _ferplus as fc
+        from app.ai.face_ferplus import GROUPS as _FACE_GROUPS
         face = {
+            "kind": "ferplus",
             "trained": bool(fc.files_present()),
             "loaded": bool(fc.is_loaded),
-            "classes": fc.classes,
-            "results": face_results,
+            "classes": list(_FACE_GROUPS.keys()),
+            "results": None,
         }
     except Exception:
         face = None

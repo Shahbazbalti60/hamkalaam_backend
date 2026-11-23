@@ -92,13 +92,45 @@ class ForestSequenceClassifier:
     # (the forest drops to ~30 % on a mirrored picture). MIRROR_INPUT in .env:
     #   auto (default) - found out from the clips themselves (see OrientationTracker)
     #   yes / no       - always / never use the mirrored picture
+    # When the app says which camera it uses, each camera has its own tracker, and
+    # MIRROR_FRONT / MIRROR_BACK (auto / yes / no) can fix the answer per camera.
+    CAMERAS = ("front", "back")
 
     def __init__(self, model_dir=None):
         self._model_dir = model_dir or MODEL_DIR
         self._model = None
         self._words = None
         self._lock = threading.Lock()
-        self._orientation = OrientationTracker()
+        # one tracker per camera; None = the app did not say (older app versions)
+        self._orientation = {cam: OrientationTracker() for cam in (None,) + self.CAMERAS}
+        self._version = None
+        self._version_for = None
+
+    @property
+    def model_version(self):
+        """Short id of the model that is in memory, e.g. 'f2-20261121-1340-ba7aa03d'
+        (feature version, model file date, start of its sha256). Stored with every
+        live-test clip so results of different models are never mixed."""
+        if self._model is None:
+            return None
+        if self._version_for != id(self._model):
+            import hashlib
+            try:
+                from . import forest_features as _ff
+            except ImportError:
+                import forest_features as _ff
+            path = os.path.join(self._model_dir, MODEL_FILE)
+            try:
+                h = hashlib.sha256()
+                with open(path, "rb") as f:
+                    for block in iter(lambda: f.read(1 << 20), b""):
+                        h.update(block)
+                stamp = datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y%m%d-%H%M")
+                self._version = f"f{getattr(_ff, 'VERSION', 1)}-{stamp}-{h.hexdigest()[:8]}"
+            except OSError:
+                self._version = f"f{getattr(_ff, 'VERSION', 1)}-unknown"
+            self._version_for = id(self._model)
+        return self._version
 
     @property
     def is_loaded(self):
@@ -138,7 +170,11 @@ class ForestSequenceClassifier:
                 self.CONFIDENT = float(info["confident"])
             self._model = model
 
-    def predict(self, frames):
+    def predict(self, frames, camera=None, meta=None, log=True):
+        """camera: 'front' / 'back' / None.  meta: optional dict from the app
+        (raw_count, duration_ms, hand_frames) - only written to the live log.
+        log=False: do not write this clip to uploads/live_samples (used by the live test)."""
+        camera = camera if camera in self.CAMERAS else None
         arr = np.asarray(frames, dtype=np.float32)
         if arr.ndim != 2 or arr.shape[1] != 126 or arr.shape[0] < 5:
             raise ValueError("frames must be a list of at least 5 frames of 126 numbers")
@@ -161,14 +197,19 @@ class ForestSequenceClassifier:
             both = self._model.predict_proba(rows)
             classes = np.asarray(self._model.classes_, dtype=int)
         plain_best, flipped_best = float(both[0].max()), float(both[1].max())
-        mode = (os.environ.get("MIRROR_INPUT") or "auto").strip().lower()
+        mode = ""
+        if camera:
+            mode = (os.environ.get(f"MIRROR_{camera.upper()}") or "").strip().lower()
+        if mode not in ("yes", "true", "1", "no", "false", "0", "auto"):
+            mode = (os.environ.get("MIRROR_INPUT") or "auto").strip().lower()
         if mode in ("yes", "true", "1"):
             mirrored = True
         elif mode in ("no", "false", "0"):
             mirrored = False
         else:
-            mirrored = self._orientation.decide(plain_best, flipped_best)
-            self._orientation.learn(plain_best, flipped_best)
+            tracker = self._orientation[camera]
+            mirrored = tracker.decide(plain_best, flipped_best)
+            tracker.learn(plain_best, flipped_best)
         probs = both[1] if mirrored else both[0]
 
         order = np.argsort(probs)[::-1][:3]
@@ -178,11 +219,12 @@ class ForestSequenceClassifier:
         result = {"word": best["word"], "confidence": best["confidence"], "top3": top3,
                   "hands_found": round(hands_found, 3),
                   "uncertain": best["confidence"] < self.CONFIDENT, "reason": None,
-                  "mirrored": mirrored}
-        self._log_live(arr, result)
+                  "mirrored": mirrored, "camera": camera}
+        if log:
+            self._log_live(arr, result, meta)
         return result
 
-    def _log_live(self, arr, result):
+    def _log_live(self, arr, result, meta=None):
         """Only when LOG_LIVE_SAMPLES=1 in .env: keeps every live clip (and what the
         model said) in uploads/live_samples/samples.jsonl so live data can be compared
         with the training data. Never raises."""
@@ -194,7 +236,14 @@ class ForestSequenceClassifier:
             os.makedirs(folder, exist_ok=True)
             row = {"t": datetime.utcnow().isoformat() + "Z", "word": result["word"],
                    "confidence": result["confidence"], "top3": result["top3"],
-                   "frames": np.round(arr, 4).tolist()}
+                   "camera": result.get("camera"), "mirrored": result.get("mirrored")}
+            meta = meta or {}
+            for key in ("raw_count", "duration_ms", "hand_frames"):
+                if meta.get(key) is not None:
+                    row[key] = meta[key]
+            if meta.get("raw_count") and meta.get("duration_ms"):
+                row["fps"] = round(1000.0 * meta["raw_count"] / meta["duration_ms"], 1)
+            row["frames"] = np.round(arr, 4).tolist()
             with open(os.path.join(folder, "samples.jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps(row) + "\n")
         except Exception:

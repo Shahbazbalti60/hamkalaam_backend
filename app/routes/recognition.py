@@ -124,9 +124,23 @@ class SequenceSchema(Schema):
         required=True,
         validate=validate.Length(min=5, max=300),
     )
+    # Optional (newer app versions send them; older ones still work):
+    camera = fields.Str(load_default=None, allow_none=True,
+                        validate=validate.OneOf(["front", "back"]))      # which phone camera
+    raw_count = fields.Int(load_default=None, allow_none=True,
+                           validate=validate.Range(min=0, max=10000))    # real camera frames in the sign
+    duration_ms = fields.Int(load_default=None, allow_none=True,
+                             validate=validate.Range(min=0, max=60000))  # length of the sign
+    hand_frames = fields.Int(load_default=None, allow_none=True,
+                             validate=validate.Range(min=0, max=300))    # frames (of 60) with a hand
 
 
 sequence_schema = SequenceSchema()
+
+
+def sequence_meta(data):
+    """The optional numbers about how the clip was recorded."""
+    return {k: data.get(k) for k in ("raw_count", "duration_ms", "hand_frames")}
 
 
 @recognition_bp.route("/model-status", methods=["GET"])
@@ -151,7 +165,8 @@ def classify_sequence():
         return jsonify({"error": "Validation failed", "details": e.messages}), 400
 
     try:
-        result = _sequence_classifier.predict(data["frames"])
+        result = _sequence_classifier.predict(data["frames"], camera=data.get("camera"),
+                                              meta=sequence_meta(data))
     except ModelUnavailable as exc:
         return jsonify({"error": str(exc)}), 503
     except ValueError as exc:
@@ -191,3 +206,22 @@ def expression_status():
         except FaceModelUnavailable as exc:
             return jsonify({"ready": False, "reason": str(exc)}), 200
     return jsonify({"ready": True, "classes": _face_classifier.classes}), 200
+
+
+# ---- face expression from pictures (FER+ CNN) ----
+from app.ai.face_ferplus import FerPlusClassifier, FerPlusUnavailable
+
+_ferplus = FerPlusClassifier()
+
+
+@recognition_bp.route("/expression-image", methods=["POST"])
+@jwt_required()
+def classify_expression_image():
+    json_data = request.get_json(silent=True) or {}
+    try:
+        results = _ferplus.predict(json_data.get("faces"))
+    except FerPlusUnavailable as exc:
+        return jsonify({"error": str(exc), "model_ready": False}), 503
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"results": results, "model_ready": True, "model": "ferplus"}), 200

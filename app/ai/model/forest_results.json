@@ -1,12 +1,17 @@
 {
- "forest_main_test_acc": 1.0,
- "forest_top3": 1.0,
- "forest_cross_device_acc": 0.9622641509433962,
- "forest_trees": 300,
- "forest_file_mb": 2.0,
- "forest_clips": 1492,
- "demo_words": 16,
- "forest_plain_acc": 0.9966555183946488,
- "aug_copies": 4,
- "forest_sklearn": "1.6.1"
+ "forest_main_test_acc": 0.9964,
+ "forest_lodo_acc": 0.9219,
+ "forest_lodo_top3": 0.9706,
+ "forest_lodo_per_device": {
+  "laptop_data": 0.8812,
+  "mobile_data": 0.9645,
+  "webcam_data": 0.9558
+ },
+ "forest_trees": 200,
+ "forest_file_mb": 11.4,
+ "forest_clips": 6934,
+ "forest_features": 1256,
+ "feature_version": 2,
+ "forest_sklearn": "1.6.1",
+ "notes": "v2 features (no z, visible-frame stats, finger shape, two-hand), speed augmentation x3, mobile toothpaste/toothbrush label swap fixed; lodo = leave-one-device-out"
 }
