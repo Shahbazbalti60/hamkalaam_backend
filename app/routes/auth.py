@@ -9,20 +9,48 @@ from app.routes.account import (
     verification_required, is_unverified, issue_verification_code,
 )
 from datetime import datetime
+import hmac
+import os
 
 auth_bp = Blueprint('auth', __name__)
+
+
+def signup_role(data):
+    """Role for a new account -> (role, error message).
+
+    The 'role' sent by the client is never trusted. A new account is always
+    'User', unless the request asks for admin AND 'admin_code' matches the
+    ADMIN_SIGNUP_CODE environment variable. If that variable is missing or
+    empty, admin sign-up is switched off. The code is never printed or logged.
+    """
+    wants_admin = str(data.get('role') or '').strip().lower() == 'admin'
+    if not wants_admin:
+        return 'User', None
+    expected = (os.environ.get('ADMIN_SIGNUP_CODE') or '').strip()
+    if not expected:
+        return None, 'Admin sign-up is turned off on this server.'
+    given = data.get('admin_code')
+    if not isinstance(given, str) or not given.strip():
+        return None, 'Admin access code is required to create an admin account.'
+    if not hmac.compare_digest(given.strip().encode('utf-8'), expected.encode('utf-8')):
+        return None, 'Wrong admin access code. No account was created.'
+    return 'Admin', None
+
 
 # ── Register ──────────────────────────────────────────────
 @auth_bp.route('/register', methods=['POST'])
 def register():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     name = data.get('name')
     email = data.get('email')
     password = data.get('password')
-    role = data.get('role', 'User')
 
     if not name or not email or not password:
         return jsonify({'message': 'All fields are required'}), 400
+
+    role, role_error = signup_role(data)
+    if role_error:
+        return jsonify({'message': role_error}), 403
 
     if User.query.filter_by(email=email).first():
         return jsonify({'message': 'Email already in use'}), 400
