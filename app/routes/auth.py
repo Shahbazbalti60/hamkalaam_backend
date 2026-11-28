@@ -14,6 +14,18 @@ import os
 
 auth_bp = Blueprint('auth', __name__)
 
+NAME_MAX_LENGTH = 100  # same as the users.name column
+
+
+def _clean_name(value):
+    """Returns (name, error message). The name must be text, 1-100 characters."""
+    if not isinstance(value, str) or not value.strip():
+        return None, 'Name is required'
+    name = value.strip()
+    if len(name) > NAME_MAX_LENGTH:
+        return None, f'Name must be at most {NAME_MAX_LENGTH} characters'
+    return name, None
+
 
 def signup_role(data):
     """Role for a new account -> (role, error message).
@@ -40,13 +52,20 @@ def signup_role(data):
 # ── Register ──────────────────────────────────────────────
 @auth_bp.route('/register', methods=['POST'])
 def register():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = {}
     name = data.get('name')
     email = data.get('email')
     password = data.get('password')
 
     if not name or not email or not password:
         return jsonify({'message': 'All fields are required'}), 400
+    if not isinstance(email, str) or not isinstance(password, str):
+        return jsonify({'message': 'Email and password must be text'}), 400
+    name, name_error = _clean_name(name)
+    if name_error:
+        return jsonify({'message': name_error}), 400
 
     role, role_error = signup_role(data)
     if role_error:
@@ -84,12 +103,16 @@ def register():
 # ── Login ──────────────────────────────────────────────────
 @auth_bp.route('/login', methods=['POST'])
 def login():
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = {}
     email = data.get('email')
     password = data.get('password')
 
     if not email or not password:
         return jsonify({'message': 'Email and password are required'}), 400
+    if not isinstance(email, str) or not isinstance(password, str):
+        return jsonify({'message': 'Email and password must be text'}), 400
 
     user = User.query.filter_by(email=email).first()
 
@@ -129,7 +152,11 @@ def login():
 @jwt_required(refresh=True)
 def refresh():
     identity = get_jwt_identity()
-    user = User.query.get(int(identity))
+    user = db.session.get(User, int(identity))
+    if user is None:
+        return jsonify({'message': 'User not found'}), 401
+    if not user.is_active:
+        return jsonify({'message': 'Account is deactivated'}), 403
     access_token = create_access_token(
         identity=identity,
         additional_claims={
@@ -169,11 +196,16 @@ def update_profile():
     if not user:
         return jsonify({'message': 'User not found'}), 404
 
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = {}
     if 'name' in data:
-        user.name = data['name']
+        name, name_error = _clean_name(data['name'])
+        if name_error:
+            return jsonify({'message': name_error}), 400
+        user.name = name
         if user.profile:
-            user.profile.display_name = data['name']
+            user.profile.display_name = name
             user.profile.updated_at = datetime.utcnow()
 
     db.session.commit()

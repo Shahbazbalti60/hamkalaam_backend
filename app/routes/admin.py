@@ -18,6 +18,7 @@ Endpoints:
 
 import importlib.util
 import json
+import logging
 import os
 import threading
 from collections import Counter
@@ -33,6 +34,7 @@ from app.models.user import (
 )
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/api/admin")
+log = logging.getLogger("hamkalaam.admin")
 
 # Only these two role values are accepted. Keep in sync with whatever
 # your auth.py / frontend actually uses for role names.
@@ -238,8 +240,8 @@ def system_stats():
     try:
         from app.routes.recognition import _sequence_classifier
         model_loaded = bool(_sequence_classifier.is_loaded)
-    except Exception:
-        pass
+    except Exception as exc:
+        log.warning("System stats: model status not available: %s", exc)
 
     mail_ok = False
     verification_on = False
@@ -247,8 +249,8 @@ def system_stats():
         from app.routes.account import _mail_is_configured, verification_required
         mail_ok = bool(_mail_is_configured())
         verification_on = bool(verification_required())
-    except Exception:
-        pass
+    except Exception as exc:
+        log.warning("System stats: e-mail status not available: %s", exc)
 
     return jsonify({
         "users": {"total": users_total, "active": users_active, "admins": admins},
@@ -288,8 +290,9 @@ def model_status():
     from app.ai import forest_classifier as fm
     try:
         clf = _get_classifier()
-    except Exception as exc:
-        return jsonify({"error": f"Recognition module not available: {exc}"}), 503
+    except Exception:
+        log.exception("Model status: recognition module not available")
+        return jsonify({"error": "Recognition module not available"}), 503
 
     model_dir = clf._model_dir
     model_name = getattr(clf, "MODEL_FILE", fm.MODEL_FILE)
@@ -325,8 +328,8 @@ def model_status():
                     part = json.load(f)
                 if isinstance(part, dict):
                     results.update(part)
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("Model status: could not read %s: %s", fname, exc)
     results = results or None
 
     parameters = None
@@ -384,16 +387,18 @@ def model_reload():
     from app.ai.forest_classifier import ModelUnavailable
     try:
         clf = _get_classifier()
-    except Exception as exc:
-        return jsonify({"error": f"Recognition module not available: {exc}"}), 503
+    except Exception:
+        log.exception("Model reload: recognition module not available")
+        return jsonify({"error": "Recognition module not available"}), 503
 
     try:
         fresh = type(clf)(model_dir=clf._model_dir)   # the same kind of model as the active one
         fresh.load()
     except ModelUnavailable as exc:
         return jsonify({"error": str(exc)}), 503
-    except Exception as exc:
-        return jsonify({"error": f"Could not load the model: {exc}"}), 500
+    except Exception:
+        log.exception("Model reload: could not load the model")
+        return jsonify({"error": "Could not load the model"}), 500
 
     with clf._lock:
         clf._model = fresh._model

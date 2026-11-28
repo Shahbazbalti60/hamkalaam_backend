@@ -13,6 +13,7 @@ Files (made by the forest training notebook, copied into app/ai/model/):
 scikit-learn is imported only when the model is first needed.
 """
 import json
+import logging
 import os
 import threading
 from collections import deque
@@ -246,5 +247,5 @@ class ForestSequenceClassifier:
             row["frames"] = np.round(arr, 4).tolist()
             with open(os.path.join(folder, "samples.jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps(row) + "\n")
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger("hamkalaam.forest").warning("Could not write the live sample log: %s", exc)
