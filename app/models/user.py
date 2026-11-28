@@ -75,6 +75,18 @@ class DatasetSample(db.Model):
     signer_id = db.Column(db.Integer, db.ForeignKey('users.id'))
     lighting_level = db.Column(db.Float)
     captured_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # Hand landmarks of the take (Stage 2). All optional: older samples have only
+    # a video. Added to an existing database by add_sample_columns.py.
+    landmarks_path = db.Column(db.String(255))   # uploads/dataset_samples/<word>/<name>.json
+    frame_count = db.Column(db.Integer)          # frames analysed in the whole take
+    hand_frames = db.Column(db.Integer)          # frames with a hand in the whole take
+    sign_ms = db.Column(db.Integer)              # length of the chosen sign
+    sign_frames = db.Column(db.Integer)          # real frames in the chosen sign (before 60)
+    fps = db.Column(db.Float)                    # real fps from the frame times
+    dropped_frames = db.Column(db.Integer)       # frames lost during the phone analysis
+    analysis_rate = db.Column(db.Float)          # analysis playback speed (0.25 / 0.5 / 1)
+    flags = db.Column(db.Text)                   # comma list, e.g. "dark,few_hand_frames"
+    detector = db.Column(db.String(100))         # detector version text
 
 class TokenBlacklist(db.Model):
     __tablename__ = 'token_blacklist'
