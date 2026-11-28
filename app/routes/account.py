@@ -39,6 +39,7 @@ from marshmallow import Schema, fields, ValidationError, validate
 
 from app import db, bcrypt, mail
 from app.models.user import User, UserProfile
+from app.rate_limit import limiter, client_ip, email_key, too_many
 
 account_bp = Blueprint("account", __name__, url_prefix="/api/auth")
 
@@ -50,6 +51,10 @@ RESET_CODE_MINUTES = 15
 VERIFY_CODE_MINUTES = 30
 RESEND_COOLDOWN_SECONDS = 60
 MAX_CODE_ATTEMPTS = 5
+
+DEACTIVATED = "This account has been turned off. Please contact the admin."
+CODE_USED_UP = ("Too many wrong codes. This code no longer works. "
+                "Please ask for a new code.")
 
 
 # ─────────────────────────────────────────────────────────────
@@ -160,7 +165,9 @@ def revoke_all_tokens(user_id):
 def _reject_revoked_tokens():
     """Runs before every request. If the request carries a login token that
     was issued before the user's password was reset, answer 401 so the app
-    sends the person back to the login screen."""
+    sends the person back to the login screen.
+    Batch 2: also answer 401 when the token's user is deactivated (or gone),
+    so an existing token stops working at once."""
     if request.method == "OPTIONS":
         return None
     if not request.headers.get("Authorization", "").startswith("Bearer "):
@@ -171,9 +178,13 @@ def _reject_revoked_tokens():
         identity = get_jwt_identity()
         if not claims or identity is None:
             return None
-        record = db.session.get(TokenRevocation, int(identity))
+        user_id = int(identity)
+        user = db.session.get(User, user_id)
+        record = db.session.get(TokenRevocation, user_id)
     except Exception:
         return None  # invalid/expired tokens are handled by the route itself
+    if user is None or not user.is_active:
+        return jsonify({"msg": DEACTIVATED}), 401
     if record is None or claims.get("iat") is None:
         return None
     cutoff = record.revoked_before.replace(tzinfo=timezone.utc).timestamp()
@@ -378,6 +389,56 @@ def _send_code(user, code):
     )
 
 
+def _code_used_up():
+    return jsonify({"error": CODE_USED_UP, "message": CODE_USED_UP}), 429
+
+
+def _check_code(model, user, code):
+    """Checks a 6-digit code (reset or verify).
+    Returns (record, None) when the code is right, else (None, reply).
+
+    - wrong codes are counted per IP (all e-mails together);
+    - the 5th wrong try makes the code unusable for good (used=True) and
+      answers 429; a new code must be asked for."""
+    ip = client_ip()
+    wait = limiter().check([("code_ip", ip)])
+    if wait:
+        return None, too_many(wait)
+
+    bad = (jsonify({"error": "Invalid or expired code"}), 400)
+    if user is None:
+        limiter().record([("code_ip", ip)])
+        return None, bad
+
+    # the newest code (asking for a new code marks all older ones used)
+    record = (
+        model.query
+        .filter_by(user_id=user.id)
+        .order_by(model.created_at.desc(), model.id.desc())
+        .first()
+    )
+    if record is None:
+        return None, bad
+    if (record.attempts or 0) >= MAX_CODE_ATTEMPTS:
+        if not record.used:
+            record.used = True
+            db.session.commit()
+        return None, _code_used_up()
+    if record.used or record.expires_at < datetime.utcnow():
+        return None, bad
+
+    if not bcrypt.check_password_hash(record.code_hash, code):
+        limiter().record([("code_ip", ip)])
+        record.attempts = (record.attempts or 0) + 1
+        if record.attempts >= MAX_CODE_ATTEMPTS:
+            record.used = True
+            db.session.commit()
+            return None, _code_used_up()
+        db.session.commit()
+        return None, bad
+    return record, None
+
+
 @account_bp.route("/password/forgot", methods=["POST"])
 def forgot_password():
     try:
@@ -386,6 +447,13 @@ def forgot_password():
         return jsonify({"error": "Validation failed", "details": e.messages}), 400
 
     generic = {"message": "If that e-mail is registered, a reset code has been sent."}
+
+    # Batch 2: counted BEFORE looking the e-mail up, so a 429 does not tell
+    # whether the e-mail is registered.
+    wait = limiter().hit([("forgot_email", email_key(data["email"])),
+                          ("forgot_ip", client_ip())])
+    if wait:
+        return too_many(wait)
 
     user = _find_user(data["email"])
     if user is None:
@@ -417,29 +485,10 @@ def reset_password():
     except ValidationError as e:
         return jsonify({"error": "Validation failed", "details": e.messages}), 400
 
-    bad = jsonify({"error": "Invalid or expired code"}), 400
-
     user = _find_user(data["email"])
-    if user is None:
-        return bad
-
-    record = (
-        PasswordResetCode.query
-        .filter_by(user_id=user.id, used=False)
-        .order_by(PasswordResetCode.created_at.desc())
-        .first()
-    )
-    if (
-        record is None
-        or record.expires_at < datetime.utcnow()
-        or (record.attempts or 0) >= MAX_CODE_ATTEMPTS
-    ):
-        return bad
-
-    if not bcrypt.check_password_hash(record.code_hash, data["code"]):
-        record.attempts = (record.attempts or 0) + 1
-        db.session.commit()
-        return bad
+    record, reply = _check_code(PasswordResetCode, user, data["code"])
+    if reply is not None:
+        return reply
 
     user.password_hash = bcrypt.generate_password_hash(data["new_password"]).decode("utf-8")
     record.used = True
@@ -500,34 +549,19 @@ def verify_email():
     except ValidationError as e:
         return jsonify({"error": "Validation failed", "details": e.messages}), 400
 
-    bad = jsonify({"error": "Invalid or expired code"}), 400
-
     user = _find_user(data["email"])
     if user is None:
-        return bad
+        _, reply = _check_code(EmailVerificationCode, None, data["code"])
+        return reply
 
     pending = db.session.get(UnverifiedUser, user.id)
     if pending is None:
         # Already verified (or an older account): nothing to do.
         return jsonify({"message": "E-mail already verified. You can log in."}), 200
 
-    record = (
-        EmailVerificationCode.query
-        .filter_by(user_id=user.id, used=False)
-        .order_by(EmailVerificationCode.created_at.desc())
-        .first()
-    )
-    if (
-        record is None
-        or record.expires_at < datetime.utcnow()
-        or (record.attempts or 0) >= MAX_CODE_ATTEMPTS
-    ):
-        return bad
-
-    if not bcrypt.check_password_hash(record.code_hash, data["code"]):
-        record.attempts = (record.attempts or 0) + 1
-        db.session.commit()
-        return bad
+    record, reply = _check_code(EmailVerificationCode, user, data["code"])
+    if reply is not None:
+        return reply
 
     record.used = True
     db.session.delete(pending)
@@ -543,6 +577,13 @@ def resend_verification():
         return jsonify({"error": "Validation failed", "details": e.messages}), 400
 
     generic = {"message": "If that account needs verification, a new code has been sent."}
+
+    # Batch 2: hourly limits, counted before the e-mail is looked up.
+    # (The 60-second wait below stays as it was.)
+    wait = limiter().hit([("resend_email", email_key(data["email"])),
+                          ("resend_ip", client_ip())])
+    if wait:
+        return too_many(wait)
 
     user = _find_user(data["email"])
     if user is None or db.session.get(UnverifiedUser, user.id) is None:

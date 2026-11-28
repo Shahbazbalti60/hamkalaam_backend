@@ -7,7 +7,9 @@ from app import db, bcrypt
 from app.models.user import User, UserProfile, TokenBlacklist
 from app.routes.account import (
     verification_required, is_unverified, issue_verification_code,
+    DEACTIVATED,
 )
+from app.rate_limit import limiter, client_ip, email_key, too_many
 from datetime import datetime
 import hmac
 import os
@@ -15,6 +17,7 @@ import os
 auth_bp = Blueprint('auth', __name__)
 
 NAME_MAX_LENGTH = 100  # same as the users.name column
+WRONG_ADMIN_CODE = 'Wrong admin access code. No account was created.'
 
 
 def _clean_name(value):
@@ -45,7 +48,7 @@ def signup_role(data):
     if not isinstance(given, str) or not given.strip():
         return None, 'Admin access code is required to create an admin account.'
     if not hmac.compare_digest(given.strip().encode('utf-8'), expected.encode('utf-8')):
-        return None, 'Wrong admin access code. No account was created.'
+        return None, WRONG_ADMIN_CODE
     return 'Admin', None
 
 
@@ -55,6 +58,13 @@ def register():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         data = {}
+
+    # Batch 2: sign-up tries per IP (every try counts)
+    ip = client_ip()
+    wait = limiter().hit([('register_ip', ip)])
+    if wait:
+        return too_many(wait)
+
     name = data.get('name')
     email = data.get('email')
     password = data.get('password')
@@ -67,8 +77,16 @@ def register():
     if name_error:
         return jsonify({'message': name_error}), 400
 
+    # Batch 2: wrong admin codes per IP, so the code cannot be guessed
+    if str(data.get('role') or '').strip().lower() == 'admin':
+        wait = limiter().check([('admin_code_ip', ip)])
+        if wait:
+            return too_many(wait)
+
     role, role_error = signup_role(data)
     if role_error:
+        if role_error == WRONG_ADMIN_CODE:
+            limiter().record([('admin_code_ip', ip)])
         return jsonify({'message': role_error}), 403
 
     if User.query.filter_by(email=email).first():
@@ -114,13 +132,23 @@ def login():
     if not isinstance(email, str) or not isinstance(password, str):
         return jsonify({'message': 'Email and password must be text'}), 400
 
+    # Batch 2: only FAILED logins are counted (per e-mail and per IP);
+    # a successful login clears that e-mail's count.
+    tries = [('login_email', email_key(email)), ('login_ip', client_ip())]
+    wait = limiter().check(tries)
+    if wait:
+        return too_many(wait)
+
     user = User.query.filter_by(email=email).first()
 
     if not user or not bcrypt.check_password_hash(user.password_hash, password):
+        limiter().record(tries)
         return jsonify({'message': 'Invalid email or password'}), 401
 
+    limiter().clear('login_email', email_key(email))
+
     if not user.is_active:
-        return jsonify({'message': 'Please verify your email first'}), 403
+        return jsonify({'message': DEACTIVATED}), 403
 
     # Checked AFTER the password, so this cannot be used to find out
     # which e-mails exist.
@@ -215,8 +243,10 @@ def update_profile():
 @auth_bp.route('/users', methods=['GET'])
 @jwt_required()
 def get_users():
-    claims = get_jwt()
-    if claims.get('role') != 'Admin':
+    # The role is read from the database, not from the token, so a user
+    # whose admin role was removed loses access at once.
+    user = db.session.get(User, int(get_jwt_identity()))
+    if user is None or (user.role or '').lower() != 'admin':
         return jsonify({'message': 'Admin access required'}), 403
 
     users = User.query.all()
