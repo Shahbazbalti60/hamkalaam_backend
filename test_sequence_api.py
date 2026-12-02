@@ -69,4 +69,4 @@ if mistakes:
     print("mistakes (true -> predicted, confidence):")
     for t_, p_, c_ in mistakes[:10]:
         print(f"   {t_} -> {p_}   {c_:.2f}")
-print("\nDone. Paste the lines above back to Claude.")
+print("\nDone.")
