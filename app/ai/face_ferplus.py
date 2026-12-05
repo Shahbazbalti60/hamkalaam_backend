@@ -7,7 +7,7 @@ trained on a large public set of face photos). Input: a 64 x 64 grey picture of 
 Output: 8 emotions, which are grouped into the app's expression labels:
 
     Question  = surprise + fear        (raised brows / wide eyes)
-    Negation  = anger + disgust + contempt
+    Anger     = anger + disgust + contempt
     Happy     = happiness
     Sad       = sadness
     Neutral   = neutral
@@ -37,7 +37,7 @@ GROUPS = {
     "Happy": ["happiness"],
     "Sad": ["sadness"],
     "Question": ["surprise", "fear"],
-    "Negation": ["anger", "disgust", "contempt"],
+    "Anger": ["anger", "disgust", "contempt"],
 }
 
 

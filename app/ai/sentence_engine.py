@@ -13,8 +13,10 @@ words into groups (pronoun, question word, verb, noun, ...) and picks
 the first pattern that fits. If no pattern fits it falls back to
 joining the Urdu words, so it never fails or returns an empty string.
 
-Expression context used: "Question" and "Negation". The other labels
-(Affirmation, Neutral, Happy, Sad) do not change the sentence yet.
+Expression context used: only "Question". The other labels
+(Anger, Affirmation, Neutral, Happy, Sad) do not change the sentence.
+(There is no negative form from the face: the old "Negation" rule was
+removed; an old app that still sends "Negation" gets the normal sentence.)
 
 All Urdu text is a DRAFT: please have a native speaker review it.
 """
@@ -70,7 +72,7 @@ def _noun_phrases(words: List[str]) -> List[Tuple[str, str]]:
     return out
 
 
-def _clause(words: List[str], question: bool, negation: bool) -> Tuple[str, str]:
+def _clause(words: List[str], question: bool) -> Tuple[str, str]:
     """Build one sentence from the non-greeting words. Returns (text, rule)."""
     has = set(words)
     subj = "you" if "you" in has else ("we" if "we" in has else None)
@@ -112,8 +114,6 @@ def _clause(words: List[str], question: bool, negation: bool) -> Tuple[str, str]
         if question or subj == "you":
             return "کیا آپ کو بھوک لگی ہے؟", "hungry_question"
         who = "ہمیں" if subj == "we" else "مجھے"
-        if negation:
-            return f"{who} بھوک نہیں لگی۔", "hungry_negation"
         return f"{who} بھوک لگی ہے۔", "hungry"
 
     # --- need / want / help ----------------------------------------------
@@ -139,10 +139,8 @@ def _clause(words: List[str], question: bool, negation: bool) -> Tuple[str, str]
         thing += also
         if "want" in has or ("need" in has and not texts):
             verb = "چاہییں" if plural else "چاہیے"
-            neg = " نہیں" if negation else ""
-            return _end(f"{lead}{dative} {thing}{neg} {verb}", end_q), "want"
-        neg = "نہیں ہے" if negation else "ہے"
-        return _end(f"{lead}{dative} {thing} کی ضرورت {neg}", end_q), "need"
+            return _end(f"{lead}{dative} {thing} {verb}", end_q), "want"
+        return _end(f"{lead}{dative} {thing} کی ضرورت ہے", end_q), "need"
 
     # --- give / bring / come ----------------------------------------------
     if "give" in has:
@@ -207,7 +205,6 @@ def generate_with_rule(word_sequence: List[str],
     if not words:
         return "", "empty"
     question = expression_context == "Question"
-    negation = expression_context == "Negation"
 
     greetings = []
     for w in words:
@@ -223,7 +220,7 @@ def generate_with_rule(word_sequence: List[str],
     if not rest:
         return greet_text, "greeting"
 
-    text, rule = _clause(rest, question, negation)
+    text, rule = _clause(rest, question)
     if greet_text:
         return f"{greet_text} {text}", "greeting+" + rule
     return text, rule

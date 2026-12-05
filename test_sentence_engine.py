@@ -26,8 +26,11 @@ CASES = [
     (["water", "also", "want"], None, "مجھے پانی بھی چاہیے۔"),
     (["water", "want"], "Question", "کیا آپ کو پانی چاہیے؟"),
     (["water", "need"], "Question", "کیا آپ کو پانی کی ضرورت ہے؟"),
-    (["water", "want"], "Negation", "مجھے پانی نہیں چاہیے۔"),
-    (["water", "need"], "Negation", "مجھے پانی کی ضرورت نہیں ہے۔"),
+    # Anger does not change the sentence (no negative form from the face)
+    (["water", "want"], "Anger", "مجھے پانی چاہیے۔"),
+    (["water", "need"], "Anger", "مجھے پانی کی ضرورت ہے۔"),
+    # an old app that still sends "Negation" gets the normal sentence
+    (["water", "want"], "Negation", "مجھے پانی چاہیے۔"),
     (["need", "nothing"], None, "مجھے کچھ نہیں چاہیے۔"),
     (["want"], None, "مجھے کچھ چاہیے۔"),
     (["all", "water", "want"], None, "مجھے سب پانی چاہیے۔"),
@@ -52,7 +55,7 @@ CASES = [
     (["we", "hungry"], None, "ہمیں بھوک لگی ہے۔"),
     (["you", "hungry"], None, "کیا آپ کو بھوک لگی ہے؟"),
     (["hungry"], "Question", "کیا آپ کو بھوک لگی ہے؟"),
-    (["hungry"], "Negation", "مجھے بھوک نہیں لگی۔"),
+    (["hungry"], "Anger", "مجھے بھوک لگی ہے۔"),
     # give / bring / come
     (["water", "give"], None, "مجھے پانی دیجیے۔"),
     (["give"], None, "دیجیے۔"),
@@ -108,7 +111,7 @@ class SentenceEngineTests(unittest.TestCase):
         with open(path, encoding="utf-8") as f:
             labels = [w["label"] for w in json.load(f)]
         for l in labels:
-            for expr in (None, "Question", "Negation"):
+            for expr in (None, "Question", "Anger", "Negation"):
                 self.assertTrue(generate([l], expr), f"empty for {l} [{expr}]")
 
     def test_rule_name_reported(self):

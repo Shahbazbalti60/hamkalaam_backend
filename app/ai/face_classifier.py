@@ -3,7 +3,9 @@
 app/ai/face_classifier.py   (SRDS FR-21)
 
 Facial-expression CNN: 68 face landmarks -> one of six classes
-(Question, Negation, Affirmation, Neutral, Happy, Sad).
+(Question, Anger, Affirmation, Neutral, Happy, Sad).
+face_labels.json still names slot 1 "Negation" (trained that way); it is
+renamed to "Anger" when the labels are loaded, the file is not changed.
 
 Files (trained in the Colab notebook, copied into app/ai/model/):
     psl_face_cnn.keras      the trained network
@@ -25,7 +27,7 @@ MODEL_FILE = "psl_face_cnn.keras"
 LABELS_FILE = "face_labels.json"
 MAX_BATCH = 40
 
-CLASSES = ["Question", "Negation", "Affirmation", "Neutral", "Happy", "Sad"]
+CLASSES = ["Question", "Anger", "Affirmation", "Neutral", "Happy", "Sad"]
 
 
 class FaceModelUnavailable(Exception):
@@ -71,6 +73,8 @@ class FaceClassifier:
             model = keras.models.load_model(model_path)
             with open(labels_path, "r", encoding="utf-8") as f:
                 classes = json.load(f)["classes"]
+            # the old group name "Negation" is now called "Anger"
+            classes = ["Anger" if c == "Negation" else c for c in classes]
             self._classes = classes
             self._model = model
 

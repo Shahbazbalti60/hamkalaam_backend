@@ -47,7 +47,7 @@ FALLBACK_TIMEOUT_S = 3   # fallback call
 EXPRESSION_TAGS = {
     "Happy": "[happily]",
     "Sad": "[sad]",
-    "Negation": "[angry]",
+    "Anger": "[angry]",
 }
 
 

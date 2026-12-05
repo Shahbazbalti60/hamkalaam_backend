@@ -15,7 +15,7 @@ EXPRESSION_BANK = [
     "Question",
     "Happy",
     "Sad",
-    "Negation",
+    "Anger",
     "Affirmation",
 ]
 

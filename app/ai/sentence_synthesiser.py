@@ -22,7 +22,7 @@ class SentenceSynthesiser:
         Args:
             word_sequence: list[str] - PSL word labels in signed order
                 (the labels the classifier returns, e.g. "water").
-            expression_context: str | None - 'Question', 'Negation', ...
+            expression_context: str | None - 'Question', 'Anger', ...
 
         Returns:
             urdu_sentence: str ("" if word_sequence is empty)

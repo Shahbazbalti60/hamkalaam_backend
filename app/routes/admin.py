@@ -420,7 +420,7 @@ def model_reload():
 # and used by the Colab notebook to train the expression CNN.
 # ─────────────────────────────────────────────────────────────
 
-EXPRESSION_CLASSES = ["Question", "Negation", "Affirmation", "Neutral", "Happy", "Sad"]
+EXPRESSION_CLASSES = ["Question", "Anger", "Affirmation", "Neutral", "Happy", "Sad"]
 _BACKEND_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXPRESSION_DIR = os.path.join(_BACKEND_ROOT, "uploads", "expression_samples")
 EXPRESSION_FILE = os.path.join(EXPRESSION_DIR, "samples.jsonl")
