@@ -7,10 +7,10 @@ from app import db, bcrypt
 from app.models.user import User, UserProfile, TokenBlacklist
 from app.routes.account import (
     verification_required, is_unverified, issue_verification_code,
-    DEACTIVATED,
+    DEACTIVATED, TokenRevocation,
 )
 from app.rate_limit import limiter, client_ip, email_key, too_many
-from datetime import datetime
+from datetime import datetime, timezone
 import hmac
 import os
 
@@ -185,6 +185,15 @@ def refresh():
         return jsonify({'message': 'User not found'}), 401
     if not user.is_active:
         return jsonify({'message': 'Account is deactivated'}), 403
+    # A password reset cancels every token issued before it (SRDS FR-06).
+    # The general check in account.py only looks at access tokens, so the
+    # refresh token is checked here.
+    issued_at = get_jwt().get('iat')
+    record = db.session.get(TokenRevocation, user.id)
+    if record is not None and issued_at is not None:
+        cutoff = record.revoked_before.replace(tzinfo=timezone.utc).timestamp()
+        if issued_at < cutoff:
+            return jsonify({'message': 'Token has been revoked. Please log in again.'}), 401
     access_token = create_access_token(
         identity=identity,
         additional_claims={
@@ -193,11 +202,14 @@ def refresh():
             'email': user.email
         }
     )
-    return jsonify({'access_token': access_token}), 200
+    # Sliding 30 days: a new refresh token with each refresh.
+    refresh_token = create_refresh_token(identity=identity)
+    return jsonify({'access_token': access_token, 'refresh_token': refresh_token}), 200
 
 # ── Logout ─────────────────────────────────────────────────
+# Accepts an access token or a refresh token, so the app can cancel both.
 @auth_bp.route('/logout', methods=['POST'])
-@jwt_required()
+@jwt_required(verify_type=False)
 def logout():
     jti = get_jwt()['jti']
     blacklisted = TokenBlacklist(jti=jti)

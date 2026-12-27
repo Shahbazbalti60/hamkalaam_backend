@@ -34,7 +34,9 @@ class Config:
     SQLALCHEMY_DATABASE_URI = os.getenv('DATABASE_URL')
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(hours=8)
-    JWT_REFRESH_TOKEN_EXPIRES = 604800  # 7 days
+    # 30 days, sliding: every /api/auth/refresh hands out a new refresh token,
+    # so a user who opens the app at least once a month stays logged in.
+    JWT_REFRESH_TOKEN_EXPIRES = timedelta(days=30)
     MAX_CONTENT_LENGTH = 50 * 1024 * 1024  # 50 MB per request (bigger -> 413)
     MAIL_SERVER = 'smtp.gmail.com'
     MAIL_PORT = 587
